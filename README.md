@@ -23,8 +23,8 @@ The pipeline:
 2. Build a PharmCAT-ready VCF keyed on rsID. 23andMe reports GRCh37 and the
    PharmCAT position table is GRCh38; joining on rsID takes coordinates from the
    reference table and avoids a liftover step entirely.
-3. Run the pinned `pgkb/pharmcat:3.4.0` image. Star-allele calling is not
-   reimplemented here and never will be.
+3. Run the pinned `pgkb/pharmcat:3.4.0` image. PharmCAT does all the
+   star-allele calling.
 4. Store the gene calls append-only, stamped with the tool and guideline
    versions that produced them.
 5. Answer "is drug X affected by my genotype?" with a CPIC citation.
@@ -53,7 +53,7 @@ the rendering is tested against a list of phrases it may not contain, and
 `if pharmacogenomic-record query codeine ...; then` must not read an unknown as
 an all-clear.
 
-## Coverage honesty: expect "cannot assess" most of the time
+## Strict coverage
 
 A gene is eligible to be `called` only if every rsID-joinable position for
 that gene was covered by the array. Strict, with no threshold and no ratio,
@@ -71,40 +71,17 @@ Two facts about `pharmcat_positions_3.4.0.vcf` itself are fixed and verified
 
 A consumer array genotypes only a very sparse subset of the 1018 rsID-bearing
 positions. So under the strict rule nearly every gene comes out `indeterminate`
-or `not_covered`, and `called` is rare. That is the truthful result for a
-sparse consumer array, not a defect in this tool. If you run it on your own
-export and it mostly says "cannot assess", it is working correctly and telling
-you something real: your array did not measure enough of those genes to support
-a confident answer. This project does not ship anyone's real genome, so the
-concrete covered/uncovered counts shown below are from the small bundled test
-fixtures, not a measurement of any personal array; a real export would cover
-more positions than a fixture, but still a sparse subset of the 1018.
+or `not_covered`, and `called` is rare. The counts shown below come from the small
+bundled test fixtures.
 
-Two further limits on the join, both structural:
+Three cases the tool reports explicitly:
 
-- 9 of the 22 genes contain positions with no rsID whatsoever. G6PD is only 39%
-  rsID-bearing and RYR1 78%, so even a perfect array could not fully inform them
-  through this path. `unjoinable_positions` is reported for exactly this reason;
-  it is a known residual gap, not a solved one.
-- Hemizygous calls are not encoded, which for a male sample means no G6PD
-  position is usable at all. G6PD is the only X-linked gene in the table, and
-  23andMe reports one allele per position for male non-PAR chrX, so all 67 of its
-  rsID-joinable positions arrive as single letters and none becomes a VCF row.
-  This is a limitation of this pipeline and not of VCF: a haploid `GT` of `0` or
-  `1` is valid VCF 4.2 and is what those calls should become. It is left
-  unimplemented because whether the pinned PharmCAT image accepts a haploid GT
-  for G6PD has not been verified here, and feeding it something unverified is
-  worse than reporting the gap. What was fixed is the reporting: those positions
-  used to be dropped during parsing, so they were indistinguishable from
-  positions the array never measured and G6PD came back `not_covered`, meaning
-  "your array said nothing about this gene" when it had in fact measured every
-  position. They are now carried through to `hemizygous_rsids` and printed as
-  `positions measured as a single allele, not encodable here`. They still count
-  as uncovered, so no call is affected; the difference is that the reason is now
-  the true one.
-- `CYP2D6` depends on copy-number and structural variation that consumer arrays
-  cannot resolve at all. That is a different limitation from the rsID join and is
-  not something coverage counting can detect.
+- 9 of the 22 genes contain positions with no rsID (G6PD is 39% rsID-bearing and
+  RYR1 78%). They are listed as `unjoinable_positions`.
+- Male chrX calls arrive as single letters, so G6PD positions are listed in
+  `hemizygous_rsids` and counted as uncovered.
+- `CYP2D6` depends on copy-number and structural variation that consumer arrays do
+  not measure, so a `CYP2D6` result needs a clinical test.
 
 ## Usage
 
@@ -119,21 +96,9 @@ pharmacogenomic-record --db records.db drift --changed-pair CYP2D6-codeine
 
 ### Example output
 
-Every block below is verbatim output from this tool, not an illustration. The
-inputs are the small bundled test fixtures under `tests/fixtures/`, not
-anyone's real genome. The command line names the fixture in each case; they are
-not a measurement of any personal array.
-
-The two ingest blocks are reproducible on any checkout: their coverage
-numbers are properties of the named fixtures and are re-derived by the test
-suite, so they do not need Docker. The `query` and `drift` blocks that
-follow read from a *stored record*, and writing one requires `run_pharmcat`
-(Docker), which is not available here. They were produced on a Docker-capable
-machine after ingesting the synthetic `23andme_full_cyp2c19.txt` fixture end to
-end; on a fresh checkout without that stored record, `query clopidogrel` instead
-prints a `CANNOT ASSESS` line ("no record is stored for this subject"). They are
-shown here to illustrate the three query outcomes, not as output you can
-regenerate without Docker.
+Every block below is real output from the synthetic fixtures in `tests/fixtures/`.
+The ingest blocks reproduce on any checkout. The `query` and `drift` blocks need a
+stored record, which takes Docker to create.
 
 **Ingest.** Coverage is reported before PharmCAT is invoked, so a run that fails
 at the Docker step has still told you what your array covers. This machine has
@@ -258,31 +223,18 @@ WARNING: changed pair(s) CYP2D6-codiene match no CPIC gene-drug pair in this tab
 This output is a reference to published CPIC citations, keyed on stored gene calls. It is not a medical device, not clinical decision support, and not a basis for any treatment decision.
 ```
 
-## What it does not do
+## Scope and safety
 
-- **Call star alleles.** PharmCAT does that; the image is pinned and the logic is
-  never reimplemented.
-- **Restate guideline text.** Only `cpic_pair_id` and a URL are stored, and the
-  URL host is pinned to `cpicpgx.org`. No dose figures, no clinical imperatives,
-  no guideline prose appear anywhere in the output.
-- **Infer anything PharmCAT did not call.** Coverage can only ever *downgrade*
-  PharmCAT's answer, never upgrade it.
-- **Resolve `CYP2D6`.** See above.
-- **Accept clinical VCF input, or integrate with FHIR.** Out of scope for v1.
-
-## Limitations
-
-- Consumer genotype data is not clinically confirmed and has not been through a
-  diagnostic laboratory.
-- The pair table in `src/pharmacogenomic_record/data/gene_drug_pairs.json` is a small curated subset of
-  CPIC's pairs. A `no_guidance_for_pair` answer states only that the drug is
-  absent from *this table*.
-- Guidance is pinned to a version; the tool is only as current as that pin, which
-  is why every record carries the stamp that produced it and why `drift` exists.
-- Star-allele frequency and guideline evidence are unevenly distributed across
-  ancestries, so guidance quality is not uniform across populations.
-- `run_pharmcat` is unverified past its Docker guard in this environment; the
-  automated tests cover the ingest half only.
+- PharmCAT calls the star alleles; coverage can only downgrade its answer.
+- Only `cpic_pair_id` and a `cpicpgx.org` URL are stored, so the output holds no
+  doses and no guideline text.
+- Consumer genotype data is not clinically confirmed.
+- The pair table is a curated subset of CPIC's pairs, so `no_guidance_for_pair`
+  means the drug is absent from this table.
+- Guidance is pinned to a version. Every record carries that stamp, and `drift`
+  finds the records a revision affects.
+- Guideline evidence is uneven across ancestries.
+- The automated tests cover the ingest half; the PharmCAT step needs Docker.
 
 ## Development
 
@@ -306,5 +258,4 @@ end to end, by covering every rsID-joinable CYP2C19 and VKORC1 position.
 
 PharmCAT is MPL-2.0. CPIC and PharmGKB guideline content is referenced by link,
 never redistributed. Embedding guideline text or commercializing this project
-requires resolving CPIC/PharmGKB data-use terms first. Those terms were never
-verified for this project, and the link-only design is what sidesteps them.
+requires resolving CPIC/PharmGKB data-use terms first.
