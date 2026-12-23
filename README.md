@@ -1,8 +1,9 @@
-# Pharmacogenomic-Record
+# GeneMeds
 
-[![CI](https://github.com/krrishapatel/Pharmacogenomic-Record/actions/workflows/ci.yml/badge.svg)](https://github.com/krrishapatel/Pharmacogenomic-Record/actions/workflows/ci.yml)
+[![CI](https://github.com/krrishapatel/GeneMeds/actions/workflows/ci.yml/badge.svg)](https://github.com/krrishapatel/GeneMeds/actions/workflows/ci.yml)
 
-A single-subject longitudinal pharmacogenomic record built on
+**What your DNA says about your medications.** A single-subject longitudinal
+pharmacogenomic record built on
 [PharmCAT](https://github.com/PharmGKB/PharmCAT).
 
 **This is research and reference tooling. It is not a medical device, not
